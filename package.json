@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "cheerio": "^1.2.0",
+    "jspdf": "^4.2.1",
     "lucide-react": "^0.511.0",
     "mammoth": "^1.13.1",
     "pdfjs-dist": "^6.5.438",

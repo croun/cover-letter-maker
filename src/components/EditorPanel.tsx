@@ -1,8 +1,10 @@
-import type { CoverLetterData, CoverLetterFieldKey } from '../lib/letter';
+import type { CoverLetterData, CoverLetterFieldKey, IncludedFields } from '../lib/letter';
 
 interface EditorPanelProps {
   data: CoverLetterData;
+  includedFields: IncludedFields;
   onChange: (key: CoverLetterFieldKey, value: string) => void;
+  onToggleField: (key: CoverLetterFieldKey) => void;
   onFocusField: (key: CoverLetterFieldKey | null) => void;
 }
 
@@ -38,7 +40,7 @@ const SECTIONS: SectionSpec[] = [
         key: 'hiringManager',
         label: 'Hiring manager’s name',
         placeholder: 'Elena Alvarez',
-        hint: 'Use "Hiring Manager" if a name is not listed.',
+        hint: 'Uncheck to default to "Dear Hiring Manager,".',
       },
       { key: 'companyName', label: 'Company name', placeholder: 'Northstar Analytics' },
       {
@@ -126,7 +128,13 @@ const SECTIONS: SectionSpec[] = [
   },
 ];
 
-export function EditorPanel({ data, onChange, onFocusField }: EditorPanelProps) {
+export function EditorPanel({
+  data,
+  includedFields,
+  onChange,
+  onToggleField,
+  onFocusField,
+}: EditorPanelProps) {
   return (
     <div className="editor-panel">
       {SECTIONS.map((section) => (
@@ -135,21 +143,46 @@ export function EditorPanel({ data, onChange, onFocusField }: EditorPanelProps) 
           <div className="field-grid">
             {section.fields.map((field) => {
               const id = `field-${field.key}`;
+              const toggleId = `toggle-${field.key}`;
+              const isIncluded = includedFields[field.key];
               return (
                 <div
                   key={field.key}
-                  className={`field-group ${field.fullWidth ? 'field-full' : ''}`}
+                  className={[
+                    'field-group',
+                    field.fullWidth ? 'field-full' : '',
+                    !isIncluded ? 'field-group-excluded' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
                 >
-                  <label htmlFor={id} className="field-label">
-                    {field.label}
-                  </label>
+                  <div className="field-header">
+                    <input
+                      id={toggleId}
+                      name={toggleId}
+                      type="checkbox"
+                      className="field-circle-checkbox"
+                      checked={isIncluded}
+                      onChange={() => onToggleField(field.key)}
+                      aria-label={`Include ${field.label} in cover letter`}
+                      title={
+                        isIncluded
+                          ? `Remove "${field.label}" from cover letter`
+                          : `Include "${field.label}" in cover letter`
+                      }
+                    />
+                    <label htmlFor={id} className="field-label">
+                      {field.label}
+                    </label>
+                  </div>
                   {field.multiline ? (
                     <textarea
                       id={id}
                       rows={2}
                       className="field-input field-textarea"
                       value={data[field.key]}
-                      placeholder={field.placeholder}
+                      placeholder={isIncluded ? field.placeholder : 'Omitted from letter'}
+                      disabled={!isIncluded}
                       onChange={(e) => onChange(field.key, e.target.value)}
                       onFocus={() => onFocusField(field.key)}
                       onBlur={() => onFocusField(null)}
@@ -160,13 +193,14 @@ export function EditorPanel({ data, onChange, onFocusField }: EditorPanelProps) 
                       type="text"
                       className="field-input"
                       value={data[field.key]}
-                      placeholder={field.placeholder}
+                      placeholder={isIncluded ? field.placeholder : 'Omitted from letter'}
+                      disabled={!isIncluded}
                       onChange={(e) => onChange(field.key, e.target.value)}
                       onFocus={() => onFocusField(field.key)}
                       onBlur={() => onFocusField(null)}
                     />
                   )}
-                  {field.hint ? <p className="field-hint">{field.hint}</p> : null}
+                  {field.hint && isIncluded ? <p className="field-hint">{field.hint}</p> : null}
                 </div>
               );
             })}

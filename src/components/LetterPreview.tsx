@@ -1,13 +1,18 @@
+import { Fragment } from 'react';
 import {
+  buildLetterDocument,
   FONT_CSS_MAP,
   PLACEHOLDERS,
   type CoverLetterData,
   type CoverLetterFieldKey,
+  type IncludedFields,
+  type LetterSegment,
   type LetterStyleOptions,
 } from '../lib/letter';
 
 interface LetterPreviewProps {
   data: CoverLetterData;
+  includedFields: IncludedFields;
   styleOptions: LetterStyleOptions;
   activeField: CoverLetterFieldKey | null;
   onSelectField: (key: CoverLetterFieldKey) => void;
@@ -15,10 +20,13 @@ interface LetterPreviewProps {
 
 export function LetterPreview({
   data,
+  includedFields,
   styleOptions,
   activeField,
   onSelectField,
 }: LetterPreviewProps) {
+  const doc = buildLetterDocument(includedFields);
+
   const renderSlot = (key: CoverLetterFieldKey) => {
     const trimmed = data[key].trim();
     const isEmpty = trimmed.length === 0;
@@ -49,6 +57,15 @@ export function LetterPreview({
     );
   };
 
+  const renderSegments = (segments: LetterSegment[]) =>
+    segments.map((seg, idx) => (
+      <Fragment key={seg.type === 'field' ? `${seg.key}-${idx}` : `t-${idx}`}>
+        {seg.type === 'text' ? seg.text : renderSlot(seg.key)}
+      </Fragment>
+    ));
+
+  const hasHeader = Boolean(doc.headerName || doc.headerContact || doc.headerDate);
+
   return (
     <article
       className={`letter-sheet letter-sheet-${styleOptions.pageSize}`}
@@ -58,52 +75,38 @@ export function LetterPreview({
       }}
       aria-label="Harvard format cover letter preview"
     >
-      <header className="letter-header">
-        <div className="letter-name">{renderSlot('yourName')}</div>
-        <div className="letter-contact">
-          {renderSlot('phone')} | {renderSlot('email')} | {renderSlot('yourCityState')}
-        </div>
-        <div className="letter-date">{renderSlot('date')}</div>
-      </header>
+      {hasHeader ? (
+        <header className="letter-header">
+          {doc.headerName ? (
+            <div className="letter-name">{renderSegments(doc.headerName)}</div>
+          ) : null}
+          {doc.headerContact ? (
+            <div className="letter-contact">{renderSegments(doc.headerContact)}</div>
+          ) : null}
+          {doc.headerDate ? (
+            <div className="letter-date">{renderSegments(doc.headerDate)}</div>
+          ) : null}
+        </header>
+      ) : null}
 
-      <address className="letter-recipient">
-        <div>{renderSlot('hiringManager')}</div>
-        <div>{renderSlot('companyName')}</div>
-        <div>{renderSlot('companyAddress')}</div>
-        <div>{renderSlot('companyCityStateZip')}</div>
-      </address>
+      {doc.recipientLines.length > 0 ? (
+        <address className="letter-recipient">
+          {doc.recipientLines.map((line, idx) => (
+            <div key={idx}>{renderSegments(line)}</div>
+          ))}
+        </address>
+      ) : null}
 
       <div className="letter-body">
-        <p>Dear {renderSlot('hiringManager')},</p>
-
-        <p>
-          I am writing to apply for the {renderSlot('jobTitle')} position at{' '}
-          {renderSlot('companyName')}. With {renderSlot('yearsExperience')} years of
-          experience in {renderSlot('field')}, I have developed {renderSlot('keySkill')}{' '}
-          that aligns with your team’s needs.
-        </p>
-
-        <p>
-          In my role as {renderSlot('previousJobTitle')} at {renderSlot('previousCompany')},
-          I {renderSlot('achievement')}, resulting in {renderSlot('measurableOutcome')}.
-          This strengthened my ability to {renderSlot('competency')}.
-        </p>
-
-        <p>
-          I am particularly drawn to {renderSlot('companyName')} because{' '}
-          {renderSlot('specificReason')}. I welcome the opportunity to contribute to{' '}
-          {renderSlot('goalOrInitiative')}.
-        </p>
-
-        <p>
-          Thank you for considering my application. I look forward to the possibility of
-          discussing how my background can support your team.
-        </p>
+        <p>{renderSegments(doc.salutation)}</p>
+        {doc.paragraphs.map((para, idx) => (
+          <p key={idx}>{renderSegments(para)}</p>
+        ))}
       </div>
 
       <footer className="letter-closing">
         <div>Sincerely,</div>
-        <div>{renderSlot('yourName')}</div>
+        {doc.closingName ? <div>{renderSegments(doc.closingName)}</div> : null}
       </footer>
     </article>
   );

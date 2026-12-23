@@ -2,12 +2,14 @@ import { describe, expect, it } from 'vitest';
 import {
   buildFilename,
   buildWordDocumentHtml,
+  createDefaultIncludedFields,
   createEmptyData,
   createSampleData,
   DEFAULT_STYLE,
   formatPlainText,
   getCompletionStats,
 } from './letter';
+import { buildLetterPdfBlob } from './pdfExport';
 
 describe('Harvard cover letter formatter', () => {
   const fixedDate = new Date(2026, 11, 20);
@@ -86,8 +88,66 @@ describe('Harvard cover letter formatter', () => {
     expect(buildFilename(sample, 'doc')).toBe(
       'Jordan_Lee_Cover_Letter_Northstar_Analytics.doc'
     );
+    expect(buildFilename(sample, 'pdf')).toBe(
+      'Jordan_Lee_Cover_Letter_Northstar_Analytics.pdf'
+    );
 
     const empty = createEmptyData(fixedDate);
     expect(buildFilename(empty, 'txt')).toBe('Cover_Letter.txt');
+  });
+
+  it('omits unchecked fields cleanly across plain text, Word HTML, and completion stats', () => {
+    const sample = createSampleData(fixedDate);
+    sample.companyAddress = '';
+    sample.companyCityStateZip = '';
+    sample.measurableOutcome = '';
+
+    const included = createDefaultIncludedFields();
+    included.phone = false;
+    included.hiringManager = false;
+    included.companyAddress = false;
+    included.companyCityStateZip = false;
+    included.measurableOutcome = false;
+    included.specificReason = false;
+    included.goalOrInitiative = false;
+
+    const text = formatPlainText(sample, included);
+    // No stray pipes when phone is omitted
+    expect(text).toContain('jordan.lee@example.com | Cambridge, MA');
+    expect(text).not.toContain('(617) 555-0194');
+    // Falls back to generic salutation when hiringManager is omitted
+    expect(text).toContain('Dear Hiring Manager,');
+    expect(text).not.toContain('Elena Alvarez');
+    // No empty placeholders or awkward "resulting in ."
+    expect(text).not.toContain('resulting in');
+    expect(text).not.toContain('[');
+    // Paragraph 3 is omitted completely when both specificReason and goalOrInitiative are unchecked
+    expect(text).not.toContain('I am particularly drawn to');
+    expect(text).not.toContain('I welcome the opportunity');
+
+    // Word export omits unchecked fields too
+    const wordHtml = buildWordDocumentHtml(sample, DEFAULT_STYLE, included);
+    expect(wordHtml).toContain('Dear Hiring Manager,');
+    expect(wordHtml).not.toContain('Elena Alvarez');
+    expect(wordHtml).not.toContain('resulting in');
+
+    // Completion stats count only included fields
+    const stats = getCompletionStats(sample, included);
+    expect(stats.total).toBe(13);
+    expect(stats.filled).toBe(13);
+    expect(stats.percent).toBe(100);
+  });
+
+  it('generates a valid PDF blob for Save as PDF', async () => {
+    const sample = createSampleData(fixedDate);
+    const included = createDefaultIncludedFields();
+    included.phone = false;
+
+    const blob = await buildLetterPdfBlob(sample, DEFAULT_STYLE, included);
+    expect(blob.type).toBe('application/pdf');
+    expect(blob.size).toBeGreaterThan(500);
+
+    const header = new TextDecoder().decode(new Uint8Array(await blob.arrayBuffer()).slice(0, 8));
+    expect(header.startsWith('%PDF-')).toBe(true);
   });
 });

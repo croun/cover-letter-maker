@@ -1,15 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, Copy, Download, FileText, Printer, RotateCcw } from 'lucide-react';
+import { Check, Copy, Download, FileDown, FileText, Printer, RotateCcw } from 'lucide-react';
 import { EditorPanel } from './components/EditorPanel';
 import { ImportPanel } from './components/ImportPanel';
 import { LetterPreview } from './components/LetterPreview';
 import { buildAutoFilledLetter } from './lib/autoFill';
 import { extractClipFromHash } from './lib/bookmarklet';
 import { parseJobPost, type ParsedJobPost } from './lib/jobParser';
+import { downloadLetterPdf } from './lib/pdfExport';
 import type { ParsedResume } from './lib/resumeParser';
 import {
   buildFilename,
   buildWordDocumentHtml,
+  createDefaultIncludedFields,
   createEmptyData,
   createSampleData,
   DEFAULT_STYLE,
@@ -18,11 +20,26 @@ import {
   type CoverLetterData,
   type CoverLetterFieldKey,
   type FontOption,
+  type IncludedFields,
   type LetterStyleOptions,
   type PageSizeOption,
 } from './lib/letter';
 
 const STORAGE_KEY = 'harvard-cover-letter-draft-v1';
+const STORAGE_INCLUDED_KEY = 'harvard-cover-letter-included-v1';
+
+function loadInitialIncludedFields(): IncludedFields {
+  try {
+    const saved = localStorage.getItem(STORAGE_INCLUDED_KEY);
+    if (saved) {
+      const parsed = JSON.parse(saved) as Partial<IncludedFields>;
+      return { ...createDefaultIncludedFields(), ...parsed };
+    }
+  } catch {
+    // Ignore storage read errors in restricted browser contexts.
+  }
+  return createDefaultIncludedFields();
+}
 
 function loadInitialData(): CoverLetterData {
   try {
@@ -51,9 +68,11 @@ function triggerDownload(content: string, filename: string, mimeType: string) {
 
 export function App() {
   const [data, setData] = useState<CoverLetterData>(loadInitialData);
+  const [includedFields, setIncludedFields] = useState<IncludedFields>(loadInitialIncludedFields);
   const [styleOptions, setStyleOptions] = useState<LetterStyleOptions>(DEFAULT_STYLE);
   const [activeField, setActiveField] = useState<CoverLetterFieldKey | null>(null);
   const [copied, setCopied] = useState(false);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [mobileTab, setMobileTab] = useState<'edit' | 'preview'>('edit');
   const [parsedJob, setParsedJob] = useState<ParsedJobPost | null>(null);
   const [parsedResume, setParsedResume] = useState<ParsedResume | null>(null);
@@ -63,10 +82,11 @@ export function App() {
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+      localStorage.setItem(STORAGE_INCLUDED_KEY, JSON.stringify(includedFields));
     } catch {
       // Ignore storage quota or private-mode write errors.
     }
-  }, [data]);
+  }, [data, includedFields]);
 
   useEffect(() => {
     const consumeClipHash = () => {
@@ -88,10 +108,20 @@ export function App() {
     return () => window.removeEventListener('hashchange', consumeClipHash);
   }, [parsedResume]);
 
-  const stats = useMemo(() => getCompletionStats(data), [data]);
+  const stats = useMemo(() => getCompletionStats(data, includedFields), [data, includedFields]);
 
   const handleFieldChange = (key: CoverLetterFieldKey, value: string) => {
     setData((prev) => ({ ...prev, [key]: value }));
+  };
+
+  const handleToggleField = (key: CoverLetterFieldKey) => {
+    setIncludedFields((prev) => {
+      const nextValue = !prev[key];
+      if (!nextValue && activeField === key) {
+        setActiveField(null);
+      }
+      return { ...prev, [key]: nextValue };
+    });
   };
 
   const applySources = (job: ParsedJobPost | null, resume: ParsedResume | null) => {
@@ -120,10 +150,16 @@ export function App() {
 
   const handleClear = () => {
     setData(createEmptyData());
+    setIncludedFields(createDefaultIncludedFields());
     setParsedJob(null);
     setParsedResume(null);
     setLastFilledCount(null);
     setMatchedSkills([]);
+  };
+
+  const handleLoadSample = () => {
+    setData(createSampleData());
+    setIncludedFields(createDefaultIncludedFields());
   };
 
   const handleSelectPreviewField = (key: CoverLetterFieldKey) => {
@@ -139,7 +175,7 @@ export function App() {
   };
 
   const handleCopyText = async () => {
-    const text = formatPlainText(data);
+    const text = formatPlainText(data, includedFields);
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
@@ -150,17 +186,26 @@ export function App() {
   };
 
   const handleDownloadWord = () => {
-    const html = buildWordDocumentHtml(data, styleOptions);
+    const html = buildWordDocumentHtml(data, styleOptions, includedFields);
     triggerDownload(html, buildFilename(data, 'doc'), 'application/msword;charset=utf-8');
   };
 
   const handleDownloadText = () => {
-    const text = formatPlainText(data);
+    const text = formatPlainText(data, includedFields);
     triggerDownload(text, buildFilename(data, 'txt'), 'text/plain;charset=utf-8');
   };
 
-  const handlePrintPdf = () => {
+  const handlePrint = () => {
     window.print();
+  };
+
+  const handleSavePdf = async () => {
+    setIsExportingPdf(true);
+    try {
+      await downloadLetterPdf(data, styleOptions, includedFields);
+    } finally {
+      setIsExportingPdf(false);
+    }
   };
 
   return (
@@ -185,7 +230,7 @@ export function App() {
           <button
             type="button"
             className="btn btn-ghost"
-            onClick={() => setData(createSampleData())}
+            onClick={handleLoadSample}
           >
             Load sample
           </button>
@@ -219,11 +264,22 @@ export function App() {
           </button>
           <button
             type="button"
-            className="btn btn-primary"
-            onClick={handlePrintPdf}
+            className="btn btn-secondary"
+            onClick={handlePrint}
+            title="Open browser print dialog"
           >
             <Printer size={15} />
-            <span>Save as PDF</span>
+            <span>Print</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => void handleSavePdf()}
+            disabled={isExportingPdf}
+            title="Download cover letter as a PDF file"
+          >
+            <FileDown size={15} />
+            <span>{isExportingPdf ? 'Saving…' : 'Save as PDF'}</span>
           </button>
         </div>
       </header>
@@ -266,7 +322,9 @@ export function App() {
           />
           <EditorPanel
             data={data}
+            includedFields={includedFields}
             onChange={handleFieldChange}
+            onToggleField={handleToggleField}
             onFocusField={setActiveField}
           />
         </aside>
@@ -347,6 +405,7 @@ export function App() {
           <div className="preview-stage">
             <LetterPreview
               data={data}
+              includedFields={includedFields}
               styleOptions={styleOptions}
               activeField={activeField}
               onSelectField={handleSelectPreviewField}
